@@ -1,0 +1,159 @@
+# Shared release for every tool in nexus-internal. A version is a git tag vX.Y.Z plus a GitHub Release whose text is
+# that version's CHANGELOG.md entry. A tool's own .github/workflows/release.yml calls this:
+#
+#   permissions:
+#     contents: write          # needed to push the tag and the release
+#   jobs:
+#     release:
+#       uses: nexus-internal/.github/.github/workflows/release.yml@main
+#       with:
+#         version-file: pyproject.toml        # or .claude-plugin/plugin.json for a plugin with no Python
+#
+# Every run checks; it fails when
+#   - a shipped file changed since the last tag but the version did not go up,
+#   - the version went down, or is already used by another tag,
+#   - CHANGELOG.md has no "## X.Y.Z" entry with something under it,
+#   - pyproject.toml and .claude-plugin/plugin.json both have a version and they differ,
+#   - .claude-plugin/marketplace.json and plugin.json don't share one name (each plugin is its own marketplace),
+#   - a skills/*/SKILL.md runs this repo at another version than this one (…/<this repo>@vX.Y.Z).
+# A push to main (or publish: true) then tags vX.Y.Z and publishes the Release, unless that version already has one.
+name: release
+
+on:
+  workflow_call:
+    inputs:
+      version-file:
+        description: Where the version lives (pyproject.toml or .claude-plugin/plugin.json)
+        type: string
+        default: pyproject.toml
+      not-shipped:
+        description: Paths that may change without a new version, space-separated; a trailing / means a whole folder
+        type: string
+        default: >-
+          .github/ .claude/ tests/ scripts/ README.md CHANGELOG.md AGENTS.md CLAUDE.md INSTALL.md
+          .gitignore .gitattributes .dockerignore uv.lock
+      ref:
+        description: The commit to check and release; empty means the commit that started the run
+        type: string
+        default: ""
+      publish:
+        description: Tag and release even when the run is not a push to main (e.g. after tests pass)
+        type: boolean
+        default: false
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ inputs.ref || github.sha }}
+          fetch-depth: 0 # all history and tags, to find the last release
+          fetch-tags: true
+
+      - name: Check the version
+        id: check
+        env:
+          VERSION_FILE: ${{ inputs.version-file }}
+          NOT_SHIPPED: ${{ inputs.not-shipped }}
+        run: |
+          python3 - <<'EOF'
+          import glob, json, os, re, subprocess, sys, tomllib
+
+          vfile, repo = os.environ["VERSION_FILE"], os.environ["GITHUB_REPOSITORY"]
+          not_shipped = os.environ["NOT_SHIPPED"].split()
+          problems = []
+
+          def git(*args):
+              r = subprocess.run(["git", *args], capture_output=True, text=True)
+              return r.stdout.strip() if r.returncode == 0 else None
+
+          def read(path):
+              return open(path, encoding="utf-8").read() if os.path.exists(path) else None
+
+          def version_in(path):
+              text = read(path)
+              if text is None:
+                  return None
+              data = tomllib.loads(text).get("project", {}) if path.endswith(".toml") else json.loads(text)
+              return data.get("version")
+
+          def parts(v):
+              m = re.fullmatch(r"(\d+)\.(\d+)\.(\d+)", v or "")
+              return tuple(map(int, m.groups())) if m else None
+
+          version = version_in(vfile)
+          if not parts(version):
+              sys.exit(f"::error::{vfile}: version {version!r} is missing or not X.Y.Z")
+
+          # The other version file, if it has a version, must say the same.
+          for other in ("pyproject.toml", ".claude-plugin/plugin.json"):
+              v = version_in(other) if other != vfile else None
+              if v is not None and v != version:
+                  problems.append(f"{other} says {v} but {vfile} says {version}: make them the same")
+
+          # A plugin repo is its own marketplace: one name everywhere, and the version lives only in plugin.json.
+          plugin, market = read(".claude-plugin/plugin.json"), read(".claude-plugin/marketplace.json")
+          if plugin and market:
+              name, market = json.loads(plugin).get("name"), json.loads(market)
+              entries = [p for p in market.get("plugins", []) if p.get("name") == name]
+              if market.get("name") != name or not entries:
+                  problems.append(f"marketplace.json must be named {name!r} and list a plugin named {name!r}, "
+                                  "like plugin.json")
+              if any("version" in p for p in entries):
+                  problems.append("marketplace.json sets a version: remove it, plugin.json holds the version")
+
+          # This repo's own skills must run this version of it.
+          for skill in sorted(glob.glob("skills/*/SKILL.md")):
+              pins = re.findall(rf"github\.com/{re.escape(repo)}(?:\.git)?@v([0-9][\w.]*)", read(skill), re.I)
+              for pin in sorted(set(pins) - {version}):
+                  problems.append(f"{skill} runs v{pin}, but the version is {version}: change the pin")
+
+          # CHANGELOG.md needs a "## X.Y.Z" entry; its text becomes the release notes.
+          log = read("CHANGELOG.md") or ""
+          entry = re.search(rf"^## \[?v?{re.escape(version)}\]?([ \t].*)?\n(.*?)(?=^## |\Z)", log, re.M | re.S)
+          notes = entry.group(2).strip() if entry else ""
+          if not notes:
+              problems.append(f"CHANGELOG.md has no '## {version}' entry with text under it: say what changed")
+          open("release-notes.md", "w").write(notes + "\n")
+
+          # Compare with the last release this commit grew from.
+          last = git("describe", "--tags", "--abbrev=0", "--match", "v[0-9]*", "HEAD")
+          old = last[1:] if last and parts(last[1:]) else None
+          if old and parts(version) < parts(old):
+              problems.append(f"the version went backwards: {old} -> {version}")
+          elif old == version:
+              changed = (git("diff", "--name-only", last, "HEAD") or "").splitlines()
+              shipped = [f for f in changed
+                         if not any(f == p or (p.endswith("/") and f.startswith(p)) for p in not_shipped)]
+              if shipped:
+                  shown = ", ".join(shipped[:5]) + (" ..." if len(shipped) > 5 else "")
+                  problems.append(f"{len(shipped)} shipped file(s) changed since {last} ({shown}) "
+                                  f"but the version is still {version}: raise it and add a CHANGELOG entry")
+          elif git("rev-parse", "-q", "--verify", f"refs/tags/v{version}"):
+              problems.append(f"tag v{version} already exists on another commit: pick a new version")
+
+          for p in problems:
+              print(f"::error::{p}")
+          if problems:
+              sys.exit(1)
+          print(f"version {version} ok" + (f" (last release {last})" if last else " (first release)"))
+          open(os.environ["GITHUB_OUTPUT"], "a").write(f"version={version}\n")
+          EOF
+
+      - name: Tag and publish the release
+        if: inputs.publish || (github.event_name == 'push' && github.ref == 'refs/heads/main')
+        env:
+          GH_TOKEN: ${{ github.token }}
+          V: ${{ steps.check.outputs.version }}
+        run: |
+          if gh release view "v$V" >/dev/null 2>&1; then
+            echo "v$V is already released; nothing to do."
+          elif git rev-parse -q --verify "refs/tags/v$V" >/dev/null; then
+            gh release create "v$V" --verify-tag --title "v$V" --notes-file release-notes.md
+          else
+            gh release create "v$V" --target "$(git rev-parse HEAD)" --title "v$V" --notes-file release-notes.md
+          fi

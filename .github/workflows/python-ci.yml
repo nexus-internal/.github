@@ -1,0 +1,52 @@
+# Shared test run for every Python tool in nexus-internal. A tool's own .github/workflows/ci.yml calls it:
+#
+#   jobs:
+#     test:
+#       uses: nexus-internal/.github/.github/workflows/python-ci.yml@main
+#       with:
+#         python-version: "3.12"
+#
+# It installs the tool exactly as uv.lock says, then runs ruff (lint), mypy (only if pyproject.toml has a
+# [tool.mypy] section) and pytest. Any failure fails the run.
+name: python-ci
+
+on:
+  workflow_call:
+    inputs:
+      python-version:
+        description: Python version to test on
+        type: string
+        default: "3.12"
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: astral-sh/setup-uv@v10.4.2 # exact: setup-uv no longer publishes major tags
+        with:
+          python-version: ${{ inputs.python-version }}
+
+      - name: Install (uv sync, exactly as uv.lock says)
+        run: uv sync --locked
+
+      - name: Lint (ruff)
+        run: uv run ruff check
+
+      - name: Types (mypy, if configured)
+        run: |
+          if grep -q '^\[tool\.mypy\]' pyproject.toml; then
+            uv run mypy
+          else
+            echo "No [tool.mypy] in pyproject.toml, so no type check."
+          fi
+
+      - name: Tests (pytest)
+        run: |
+          # pytest exits 5 when it finds no tests: say so, but don't fail a tool that has none yet.
+          uv run pytest -q || { code=$?; [ $code -eq 5 ] && echo "::warning::No tests found." || exit $code; }
