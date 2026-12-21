@@ -15,7 +15,7 @@
 #   - CHANGELOG.md has no "## X.Y.Z" entry with something under it,
 #   - pyproject.toml and .claude-plugin/plugin.json both have a version and they differ,
 #   - .claude-plugin/marketplace.json and plugin.json don't share one name (each plugin is its own marketplace),
-#   - a skills/*/SKILL.md runs this repo at another version than this one (…/<this repo>@vX.Y.Z).
+#   - README.md or a SKILL.md runs this repo at another version than this one (…/<this repo>@vX.Y.Z).
 # A push to main (or publish: true) then tags vX.Y.Z and publishes the Release, unless that version already has one.
 name: release
 
@@ -106,15 +106,15 @@ jobs:
               if any("version" in p for p in entries):
                   problems.append("marketplace.json sets a version: remove it, plugin.json holds the version")
 
-          # This repo's own skills must run this version of it.
-          for skill in sorted(glob.glob("skills/*/SKILL.md")):
-              pins = re.findall(rf"github\.com/{re.escape(repo)}(?:\.git)?@v([0-9][\w.]*)", read(skill), re.I)
+          # Where this repo names itself at a version (…/<this repo>@vX.Y.Z), it must be this version.
+          for doc in ["README.md", *sorted(glob.glob("skills/*/SKILL.md") + glob.glob(".claude/skills/*/SKILL.md"))]:
+              pins = re.findall(rf"github\.com/{re.escape(repo)}(?:\.git)?@v([0-9][\w.]*)", read(doc) or "", re.I)
               for pin in sorted(set(pins) - {version}):
-                  problems.append(f"{skill} runs v{pin}, but the version is {version}: change the pin")
+                  problems.append(f"{doc} runs v{pin}, but the version is {version}: change the pin")
 
           # CHANGELOG.md needs a "## X.Y.Z" entry; its text becomes the release notes.
           log = read("CHANGELOG.md") or ""
-          entry = re.search(rf"^## \[?v?{re.escape(version)}\]?([ \t].*)?\n(.*?)(?=^## |\Z)", log, re.M | re.S)
+          entry = re.search(rf"^## \[?v?{re.escape(version)}\]?([ \t][^\n]*)?\n(.*?)(?=^## |\Z)", log, re.M | re.S)
           notes = entry.group(2).strip() if entry else ""
           if not notes:
               problems.append(f"CHANGELOG.md has no '## {version}' entry with text under it: say what changed")
