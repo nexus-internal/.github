@@ -1,11 +1,11 @@
-# Shared release for every tool in nexus-internal. A version is a git tag vX.Y.Z plus a GitHub Release whose text is
+# Shared release for every tool in realpauldragoo. A version is a git tag vX.Y.Z plus a GitHub Release whose text is
 # that version's CHANGELOG.md entry. A tool's own .github/workflows/release.yml calls this:
 #
 #   permissions:
 #     contents: write          # needed to push the tag and the release
 #   jobs:
 #     release:
-#       uses: nexus-internal/.github/.github/workflows/release.yml@main
+#       uses: realpauldragoo/.github/.github/workflows/release.yml@main
 #       with:
 #         version-file: pyproject.toml        # or .claude-plugin/plugin.json for a plugin with no Python
 #

@@ -1,8 +1,8 @@
-# Shared test run for every Python tool in nexus-internal. A tool's own .github/workflows/ci.yml calls it:
+# Shared test run for every Python tool in realpauldragoo. A tool's own .github/workflows/ci.yml calls it:
 #
 #   jobs:
 #     test:
-#       uses: nexus-internal/.github/.github/workflows/python-ci.yml@main
+#       uses: realpauldragoo/.github/.github/workflows/python-ci.yml@main
 #       with:
 #         python-version: "3.12"
 #
