@@ -14,7 +14,8 @@
 #   - the version went down, or is already used by another tag,
 #   - CHANGELOG.md has no "## X.Y.Z" entry with something under it,
 #   - pyproject.toml and .claude-plugin/plugin.json both have a version and they differ,
-#   - .claude-plugin/marketplace.json and plugin.json don't share one name (each plugin is its own marketplace),
+#   - .claude-plugin/marketplace.json and plugin.json don't fit: the marketplace is named after the plugin or the
+#     repo's owner, and lists the plugin,
 #   - README.md or a SKILL.md runs this repo at another version than this one (…/<this repo>@vX.Y.Z).
 # A push to main (or publish: true) then tags vX.Y.Z and publishes the Release, unless that version already has one.
 name: release
@@ -95,13 +96,15 @@ jobs:
               if v is not None and v != version:
                   problems.append(f"{other} says {v} but {vfile} says {version}: make them the same")
 
-          # A plugin repo is its own marketplace: one name everywhere, and the version lives only in plugin.json.
+          # A plugin repo is its own marketplace, named after the plugin or the repo's owner; the version lives only in
+          # plugin.json.
           plugin, market = read(".claude-plugin/plugin.json"), read(".claude-plugin/marketplace.json")
           if plugin and market:
               name, market = json.loads(plugin).get("name"), json.loads(market)
               entries = [p for p in market.get("plugins", []) if p.get("name") == name]
-              if market.get("name") != name or not entries:
-                  problems.append(f"marketplace.json must be named {name!r} and list a plugin named {name!r}, "
+              names = (name, repo.split("/")[0])
+              if market.get("name") not in names or not entries:
+                  problems.append(f"marketplace.json must be named {names[0]!r} or {names[1]!r} and list a plugin named {name!r}, "
                                   "like plugin.json")
               if any("version" in p for p in entries):
                   problems.append("marketplace.json sets a version: remove it, plugin.json holds the version")
