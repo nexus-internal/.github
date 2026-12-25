@@ -1,6 +1,6 @@
 # Contributing
 
-These defaults apply to every Nexus repository that doesn't have its own `CONTRIBUTING.md`.
+These defaults apply to every repository here that doesn't have its own `CONTRIBUTING.md`.
 
 ## Before you start
 
@@ -17,8 +17,8 @@ These defaults apply to every Nexus repository that doesn't have its own `CONTRI
 
 ## Secrets
 
-Never commit an API key, password, token or `.env` file. Keys live in Nexus Secrets and reach a command through
-`nxs run -- <command>`. If a secret is committed by mistake, tell a maintainer right away: it has to be rotated,
+Never commit an API key, password, token or `.env` file. Keys live in a local `.env` file, which
+Git ignores. If a secret is committed by mistake, tell a maintainer right away: it has to be rotated,
 not just deleted from history.
 
 ## Labels
